@@ -4,7 +4,8 @@ import vinted_trends as vt
 
 class FakeClient:
     base = "https://www.vinted.co.uk"
-    def search(self, query, page=1, per_page=96, order="newest_first", price_to=None):
+    per_page = 96
+    def search(self, query, page=1, order="newest_first", price_to=None):
         rnd = random.Random(hash((query, page)) & 0xffff)
         now = int(time.time())
         brand = query.split()[0].title()
@@ -13,11 +14,11 @@ class FakeClient:
             out.append({
                 "id": abs(hash((query, n))) % 10**9,
                 "title": f"{query} trainers size {rnd.choice([7, 8, 9])}",
-                "brand_title": brand,
-                "size_title": "UK 8",
+                "item_box": {"first_line": brand, "second_line": "UK 8 · Very good"},
                 "price": {"amount": str(rnd.randint(10, 120)), "currency_code": "GBP"},
                 "favourite_count": rnd.randint(0, 60),
-                "photo": {"url": "", "high_resolution": {"timestamp": now - rnd.randint(1800, 86400 * 10)}},
+                "photo": {"url": ""},
+                "path": f"/items/{n}-thing",
                 "status": "Very good",
             })
         return out
@@ -29,10 +30,15 @@ def test_pipeline():
     with tempfile.TemporaryDirectory() as d:
         h = vt.History(os.path.join(d, "h.sqlite"))
         vt.analyse(items, time.time(), h)
+        assert all(i.age_hours is None for i in items)  # first run: age unknown
         h.save(items, int(time.time()) - 3600)
+        h.save_run(int(time.time()) - 3600, max(i.id for i in items) - 500)
         items[0].favourites += 10
         vt.analyse(items, time.time(), h)
         assert items[0].momentum == 10 and "RISING" in items[0].tags
+        assert items[0].age_hours and items[0].momentum_per_hour  # estimated from ids on 2nd run
+        assert items[0].url.startswith("https://www.vinted.co.uk/items/")
+        assert items[0].size == "UK 8"
         items.sort(key=lambda i: i.score, reverse=True)
         assert items[0].score >= items[-1].score
         brands = vt.brand_table(items)
